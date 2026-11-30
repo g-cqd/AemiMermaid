@@ -12,13 +12,13 @@ let strictSettings: [SwiftSetting] = [
 ]
 
 let aemiDependency: Package.Dependency = .package(
-    url: "https://github.com/Aemi-Studio/aemi.git",
-    revision: "4a09fe9f7d8a0d3d3b0b406456e842eb7064a654"
+    url: "https://github.com/g-cqd/Aemi.git",
+    revision: "3086356640a9d5128a5fb460058c84c8ef1e7530"
 )
 
 let hmmmlDependency: Package.Dependency = .package(
     url: "https://github.com/g-cqd/AemiHMMML.git",
-    revision: "f914cd5897ed9ddb9b09f48323ee15b316b6793f"
+    revision: "b2a6425a11850f0dab7eb77adf722ee52ce355b6"
 )
 
 let package = Package(
@@ -38,7 +38,7 @@ let package = Package(
             name: "AemiMermaidSyntax",
             dependencies: [
                 "AemiMermaidScene",
-                .product(name: "AemiInterner", package: "aemi"),
+                .product(name: "AemiInterner", package: "Aemi"),
                 .product(name: "AemiFrontMatter", package: "AemiHMMML"),
                 .product(name: "AemiHMMMLCore", package: "AemiHMMML"),
                 .product(name: "AemiYAML", package: "AemiHMMML")
@@ -72,8 +72,8 @@ let package = Package(
             name: "AemiMermaidGrowthTests",
             dependencies: [
                 "AemiMermaidSyntax", "AemiMermaidScene", "AemiMermaidLayout", "AemiMermaidText",
-                .product(name: "AemiTestKit", package: "aemi"),
-                .product(name: "AemiMetrics", package: "aemi")
+                .product(name: "AemiTestKit", package: "Aemi"),
+                .product(name: "AemiMetrics", package: "Aemi")
             ],
             swiftSettings: strictSettings
         ),
@@ -81,7 +81,7 @@ let package = Package(
             name: "AemiMermaidTests",
             dependencies: [
                 "AemiMermaidSyntax", "AemiMermaidScene", "AemiMermaidLayout", "AemiMermaidText", "AemiMermaidSVG",
-                .product(name: "AemiTestKit", package: "aemi"),
+                .product(name: "AemiTestKit", package: "Aemi"),
                 .product(name: "AemiHMMMLCore", package: "AemiHMMML"),
                 .product(name: "AemiYAML", package: "AemiHMMML")
             ],
