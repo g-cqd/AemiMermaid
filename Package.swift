@@ -18,7 +18,7 @@ let aemiDependency: Package.Dependency = .package(
 
 let hmmmlDependency: Package.Dependency = .package(
     url: "https://github.com/g-cqd/AemiHMMML.git",
-    revision: "b2a6425a11850f0dab7eb77adf722ee52ce355b6"
+    revision: "6c6c82510de5f34eac271b2b30a495c74c1dd8ce"
 )
 
 let package = Package(
