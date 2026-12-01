@@ -97,97 +97,84 @@ extension FlowLayoutRun {
 
     /// Brandes–Köpf (GD 2001) linear-time horizontal coordinate assignment:
     /// computes 4 biased alignments (top-down/bottom-up × left-to-right/right-to-left) protecting inner
-    /// virtual-to-virtual edge segments (type-1 conflicts), aligns each to the smallest-width bounding box,
-    /// takes the average of the two middle coordinates per node, and enforces exact non-overlapping cell gaps.
-    private mutating func placeNodesBrandesKopf() {
-        let count = graph.count
-        guard count > 0, !graph.layers.isEmpty else { return }
-
-        // Ensure positions within each layer are current.
-        for layer in graph.layers {
-            for (i, node) in layer.enumerated() { graph.position[Int(node)] = Int32(i) }
-        }
-
-        // Step 1: Mark type-1 conflicts (non-inner segment crossing an inner virtual->virtual segment).
+    /// Marks Brandes–Köpf type-1 conflicts (non-inner segment crossing an inner virtual→virtual segment).
+    private func findType1Conflicts() -> Set<UInt64> {
+        guard graph.layers.count >= 4 else { return [] }
         let realCount = graph.realCount
         let isVirtual: (Int32) -> Bool = { Int($0) >= realCount }
-        var type1Conflicts = Set<UInt64>()
-        if graph.layers.count >= 4 {
-            for r in 1 ..< (graph.layers.count - 2) {
-                var k0 = 0
-                var l = 0
-                let nextLayer = graph.layers[r + 1]
-                for (l1, v) in nextLayer.enumerated() {
-                    let isInnerEnd: Bool = {
-                        guard isVirtual(v), graph.upper[Int(v)].count == 1 else { return false }
-                        return isVirtual(graph.upper[Int(v)][0])
-                    }()
-                    if l1 == nextLayer.count - 1 || isInnerEnd {
-                        let k1 =
-                            isInnerEnd ? Int(graph.position[Int(graph.upper[Int(v)][0])]) : graph.layers[r].count - 1
-                        while l <= l1 {
-                            let cur = nextLayer[l]
-                            for u in graph.upper[Int(cur)] {
-                                let k = Int(graph.position[Int(u)])
-                                if k < k0 || k > k1 {
-                                    type1Conflicts.insert((UInt64(u) << 32) | UInt64(cur))
-                                }
-                            }
-                            l += 1
-                        }
-                        k0 = k1
+        var conflicts = Set<UInt64>()
+        for r in 1 ..< (graph.layers.count - 2) {
+            var k0 = 0
+            var l = 0
+            let nextLayer = graph.layers[r + 1]
+            for (l1, v) in nextLayer.enumerated() {
+                let isInnerEnd = isVirtual(v) && graph.upper[Int(v)].count == 1 && isVirtual(graph.upper[Int(v)][0])
+                guard l1 == nextLayer.count - 1 || isInnerEnd else { continue }
+                let k1 = isInnerEnd ? Int(graph.position[Int(graph.upper[Int(v)][0])]) : graph.layers[r].count - 1
+                while l <= l1 {
+                    let cur = nextLayer[l]
+                    for u in graph.upper[Int(cur)] {
+                        let k = Int(graph.position[Int(u)])
+                        if k < k0 || k > k1 { conflicts.insert((UInt64(u) << 32) | UInt64(cur)) }
                     }
+                    l += 1
                 }
+                k0 = k1
             }
         }
+        return conflicts
+    }
 
-        // Step 2: Run all 4 directional alignments (down/up × left/right) storing node center coordinates.
-        let directions: [(down: Bool, left: Bool)] = [
-            (true, true), (true, false), (false, true), (false, false)
-        ]
-        var layouts: [[Double]] = []
-        layouts.reserveCapacity(4)
-        var widths: [Double] = []
-        var mins: [Double] = []
-        var maxs: [Double] = []
-
-        for dir in directions {
-            let centers = bkSingleDirection(down: dir.down, left: dir.left, conflicts: type1Conflicts)
+    /// Combines the 4 directional Brandes–Köpf layouts by aligning to the narrowest width and averaging the two medians.
+    private func balanceBrandesKopfLayouts(_ layouts: [[Double]], leftFlags: [Bool]) -> [Double] {
+        let count = graph.count
+        var mins = [Double](repeating: 0, count: 4)
+        var maxs = [Double](repeating: 0, count: 4)
+        var minWidthIdx = 0
+        var minWidth = Double.infinity
+        for d in 0 ..< 4 {
             var lo = Double.infinity
             var hi = -Double.infinity
             for i in 0 ..< count {
                 let halfL = Double((graph.sizeB[i] - 1) / 2)
                 let halfR = Double(graph.sizeB[i] - 1) - halfL
-                lo = Swift.min(lo, centers[i] - halfL)
-                hi = Swift.max(hi, centers[i] + halfR)
+                lo = Swift.min(lo, layouts[d][i] - halfL)
+                hi = Swift.max(hi, layouts[d][i] + halfR)
             }
-            layouts.append(centers)
-            mins.append(lo)
-            maxs.append(hi)
-            widths.append(hi - lo)
+            mins[d] = lo
+            maxs[d] = hi
+            if hi - lo < minWidth {
+                minWidth = hi - lo
+                minWidthIdx = d
+            }
         }
-
-        // Step 3: Align all 4 layouts to the minimum-width layout and average the 2 middle coordinates.
-        var minWidthIdx = 0
-        for d in 1 ..< 4 where widths[d] < widths[minWidthIdx] { minWidthIdx = d }
         let targetLo = mins[minWidthIdx]
         let targetHi = maxs[minWidthIdx]
-
-        for d in 0 ..< 4 {
-            let shift = directions[d].left ? (targetLo - mins[d]) : (targetHi - maxs[d])
-            if shift != 0 {
-                for i in 0 ..< count { layouts[d][i] += shift }
-            }
-        }
-
-        var balancedCenter = [Double](repeating: 0, count: count)
+        let shifts = (0 ..< 4).map { d in leftFlags[d] ? (targetLo - mins[d]) : (targetHi - maxs[d]) }
+        var balanced = [Double](repeating: 0, count: count)
         for i in 0 ..< count {
-            var vals = [layouts[0][i], layouts[1][i], layouts[2][i], layouts[3][i]]
+            var vals = [
+                layouts[0][i] + shifts[0], layouts[1][i] + shifts[1],
+                layouts[2][i] + shifts[2], layouts[3][i] + shifts[3]
+            ]
             vals.sort()
-            balancedCenter[i] = 0.5 * (vals[1] + vals[2])
+            balanced[i] = 0.5 * (vals[1] + vals[2])
         }
+        return balanced
+    }
 
-        // Step 4: Snap centers to integer cells and enforce strict non-overlapping layer separation via PAV.
+    /// virtual-to-virtual edge segments (type-1 conflicts), aligns each to the smallest-width bounding box,
+    /// takes the average of the two middle coordinates per node, and enforces exact non-overlapping cell gaps.
+    private mutating func placeNodesBrandesKopf() {
+        let count = graph.count
+        guard count > 0, !graph.layers.isEmpty else { return }
+        for layer in graph.layers {
+            for (i, node) in layer.enumerated() { graph.position[Int(node)] = Int32(i) }
+        }
+        let type1Conflicts = findType1Conflicts()
+        let directions: [(down: Bool, left: Bool)] = [(true, true), (true, false), (false, true), (false, false)]
+        let layouts = directions.map { bkSingleDirection(down: $0.down, left: $0.left, conflicts: type1Conflicts) }
+        let balancedCenter = balanceBrandesKopfLayouts(layouts, leftFlags: directions.map(\.left))
         for layer in graph.layers {
             let desired = layer.map { node in
                 balancedCenter[Int(node)] - Double((graph.sizeB[Int(node)] - 1) / 2)
@@ -196,73 +183,47 @@ extension FlowLayoutRun {
         }
     }
 
-    /// Computes one Brandes–Köpf directional alignment + horizontal compaction, returning node center coordinates.
-    private func bkSingleDirection(
-        down: Bool,
-        left: Bool,
-        conflicts: Set<UInt64>
-    ) -> [Double] {
+    /// Brandes–Köpf vertical alignment pass choosing median neighbors respecting monotonicity and type-1 conflicts.
+    private func bkVerticalAlign(down: Bool, left: Bool, conflicts: Set<UInt64>) -> [Int] {
         let n = graph.count
         var root = Array(0 ..< n)
         var align = Array(0 ..< n)
+        let layerIndices: [Int] = down ? Array(0 ..< graph.layers.count) : Array((0 ..< graph.layers.count).reversed())
 
-        let layerIndices: [Int] =
-            down
-            ? Array(0 ..< graph.layers.count)
-            : Array((0 ..< graph.layers.count).reversed())
-
-        // Vertical alignment (choose median neighbor respecting monotonicity and type-1 conflicts).
         for step in 1 ..< layerIndices.count {
-            let r = layerIndices[step]
-            let layer = graph.layers[r]
-            let prevCount = graph.layers[layerIndices[step - 1]].count
-            var limit = left ? -1 : prevCount
-            let orderIndices: [Int] =
-                left
-                ? Array(0 ..< layer.count)
-                : Array((0 ..< layer.count).reversed())
+            let layer = graph.layers[layerIndices[step]]
+            var limit = left ? -1 : graph.layers[layerIndices[step - 1]].count
+            let orderIndices: [Int] = left ? Array(0 ..< layer.count) : Array((0 ..< layer.count).reversed())
 
             for idx in orderIndices {
                 let v = Int(layer[idx])
                 let neighbors = (down ? graph.upper[v] : graph.lower[v])
                     .sorted { graph.position[Int($0)] < graph.position[Int($1)] }
-                let d = neighbors.count
-                guard d > 0 else { continue }
-                let mLo = (d - 1) / 2
-                let mHi = d / 2
+                guard !neighbors.isEmpty else { continue }
+                let mLo = (neighbors.count - 1) / 2
+                let mHi = neighbors.count / 2
                 let medians: [Int] =
-                    left
-                    ? (mLo == mHi ? [mLo] : [mLo, mHi])
-                    : (mLo == mHi ? [mHi] : [mHi, mLo])
+                    mLo == mHi ? [mLo] : (left ? [mLo, mHi] : [mHi, mLo])
 
-                for m in medians {
-                    guard align[v] == v else { break }
+                for m in medians where align[v] == v {
                     let u = Int(neighbors[m])
                     let key = down ? ((UInt64(u) << 32) | UInt64(v)) : ((UInt64(v) << 32) | UInt64(u))
-                    guard !conflicts.contains(key) else { continue }
                     let posU = Int(graph.position[u])
-                    let ok = left ? (posU > limit) : (posU < limit)
-                    if ok {
-                        align[u] = v
-                        root[v] = root[u]
-                        align[v] = root[v]
-                        limit = posU
-                    }
+                    guard !conflicts.contains(key), left ? (posU > limit) : (posU < limit) else { continue }
+                    align[u] = v
+                    root[v] = root[u]
+                    align[v] = root[v]
+                    limit = posU
                 }
             }
         }
+        return root
+    }
 
-        // Horizontal compaction using block-graph longest paths (topological propagation over blocks).
-        // Each block is identified by its root `r = root[v]`; within each layer, adjacent nodes `(a, b)` in
-        // sweep order constrain `center(root[b]) >= center(root[a]) + requiredCenterDist(a, b)`.
-        var blockRoots: [Int] = []
-        var isRoot = [Bool](repeating: false, count: n)
-        for v in 0 ..< n where root[v] == v {
-            isRoot[v] = true
-            blockRoots.append(v)
-        }
-
-        // Build DAG edges between block roots: `predBlock -> succBlock` with minimum separation distance.
+    /// Computes one Brandes–Köpf directional alignment + horizontal compaction, returning node center coordinates.
+    private func bkSingleDirection(down: Bool, left: Bool, conflicts: Set<UInt64>) -> [Double] {
+        let n = graph.count
+        let root = bkVerticalAlign(down: down, left: left, conflicts: conflicts)
         var blockOut = [[(to: Int, dist: Double)]](repeating: [], count: n)
         var inDeg = [Int](repeating: 0, count: n)
 
@@ -271,38 +232,28 @@ extension FlowLayoutRun {
             for i in 0 ..< (seq.count - 1) {
                 let a = Int(seq[i])
                 let b = Int(seq[i + 1])
-                let ra = root[a]
-                let rb = root[b]
-                if ra == rb { continue }
-                let halfA = Double(graph.sizeB[a]) * 0.5
-                let halfB = Double(graph.sizeB[b]) * 0.5
-                let sep = halfA + halfB + Double(gap(left ? seq[i] : seq[i + 1], left ? seq[i + 1] : seq[i]))
-                blockOut[ra].append((rb, sep))
-                inDeg[rb] += 1
+                guard root[a] != root[b] else { continue }
+                let sep =
+                    Double(graph.sizeB[a] + graph.sizeB[b]) * 0.5
+                    + Double(gap(left ? seq[i] : seq[i + 1], left ? seq[i + 1] : seq[i]))
+                blockOut[root[a]].append((root[b], sep))
+                inDeg[root[b]] += 1
             }
         }
 
-        // Kahn topological relaxation for block positions.
         var blockX = [Double](repeating: 0, count: n)
-        var queue = blockRoots.filter { inDeg[$0] == 0 }
+        var queue = (0 ..< n).filter { root[$0] == $0 && inDeg[$0] == 0 }
         var head = 0
         while head < queue.count {
             let u = queue[head]
             head += 1
             for edge in blockOut[u] {
-                let cand = blockX[u] + edge.dist
-                if cand > blockX[edge.to] { blockX[edge.to] = cand }
+                blockX[edge.to] = Swift.max(blockX[edge.to], blockX[u] + edge.dist)
                 inDeg[edge.to] -= 1
                 if inDeg[edge.to] == 0 { queue.append(edge.to) }
             }
         }
-
-        var centers = [Double](repeating: 0, count: n)
-        for v in 0 ..< n {
-            let x = blockX[root[v]]
-            centers[v] = left ? x : -x
-        }
-        return centers
+        return (0 ..< n).map { left ? blockX[root[$0]] : -blockX[root[$0]] }
     }
 
     /// Moves every node so the leftmost is at 0 along the order axis, and sets how far the chart reaches.
