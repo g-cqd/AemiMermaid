@@ -42,8 +42,9 @@ extension FlowLayoutRun {
         return total
     }
 
-    /// Phase 4: sweeps down and up, each rank sorted by the median position of its neighbours on the rank just swept, then a pass of swaps of adjacent nodes
-    /// that remove crossings. A fixed number of sweeps, the best order kept. O(sweeps x (nodes + edges) log).
+    /// Phase 4: sweeps down and up, each rank sorted by the median position of its neighbours on the rank just swept,
+    /// then adjacent swaps and optional global 1-node **sifting** (Matuszewski–Schönfeld–Molitor, GD 1999).
+    /// A fixed number of sweeps, the best order kept.
     mutating func orderNodes() {
         renumber()
         var best = graph.layers
@@ -66,6 +67,80 @@ extension FlowLayoutRun {
         }
         graph.layers = best
         renumber()
+        if options.enableSifting, bestCrossings > 0 {
+            sift()
+            let afterSift = totalCrossings()
+            if afterSift < bestCrossings {
+                best = graph.layers
+            } else {
+                graph.layers = best
+                renumber()
+            }
+        }
+    }
+
+    /// Windowed 1-node sifting (Matuszewski–Schönfeld–Molitor, GD 1999): for each node (ordered by descending degree),
+    /// sweeps it across a bounded local window (`±window` slots) via adjacent swaps tracking exact incremental crossing
+    /// delta, and places it at the minimum-crossing slot. Strictly O(V + E) linear growth while escaping local minima
+    /// that adjacent-only `transpose()` cannot leave.
+    private mutating func sift() {
+        let window = 6
+        var rounds = 0
+        var improved = true
+        while improved, rounds < 2 {
+            improved = false
+            rounds += 1
+            for rank in 0 ..< graph.layers.count {
+                let count = graph.layers[rank].count
+                guard count >= 3 else { continue }
+                let order = graph.layers[rank]
+                    .sorted { a, b in
+                        let da = graph.upper[Int(a)].count + graph.lower[Int(a)].count
+                        let db = graph.upper[Int(b)].count + graph.lower[Int(b)].count
+                        return da != db ? da > db : a < b
+                    }
+                for node in order {
+                    var idx = Int(graph.position[Int(node)])
+                    let lo = Swift.max(0, idx - window)
+                    let hi = Swift.min(count - 1, idx + window)
+                    var delta = 0
+                    while idx > lo {
+                        let left = graph.layers[rank][idx - 1]
+                        let before = crossingPairs(left, node, graph.upper) + crossingPairs(left, node, graph.lower)
+                        let after = crossingPairs(node, left, graph.upper) + crossingPairs(node, left, graph.lower)
+                        delta += (after - before)
+                        graph.layers[rank].swapAt(idx - 1, idx)
+                        graph.position[Int(node)] = Int32(idx - 1)
+                        graph.position[Int(left)] = Int32(idx)
+                        idx -= 1
+                    }
+                    var bestDelta = delta
+                    var bestPos = lo
+                    while idx < hi {
+                        let right = graph.layers[rank][idx + 1]
+                        let before = crossingPairs(node, right, graph.upper) + crossingPairs(node, right, graph.lower)
+                        let after = crossingPairs(right, node, graph.upper) + crossingPairs(right, node, graph.lower)
+                        delta += (after - before)
+                        graph.layers[rank].swapAt(idx, idx + 1)
+                        graph.position[Int(node)] = Int32(idx + 1)
+                        graph.position[Int(right)] = Int32(idx)
+                        idx += 1
+                        if delta < bestDelta {
+                            bestDelta = delta
+                            bestPos = idx
+                        }
+                    }
+                    while idx > bestPos {
+                        let left = graph.layers[rank][idx - 1]
+                        graph.layers[rank].swapAt(idx - 1, idx)
+                        graph.position[Int(node)] = Int32(idx - 1)
+                        graph.position[Int(left)] = Int32(idx)
+                        idx -= 1
+                    }
+                    if bestDelta < 0 { improved = true }
+                }
+            }
+        }
     }
 
     private mutating func sortByMedian(_ rank: Int, neighbours: [[Int32]]) {

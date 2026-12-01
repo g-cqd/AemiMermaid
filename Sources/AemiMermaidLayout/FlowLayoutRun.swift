@@ -6,6 +6,7 @@ struct FlowLayoutRun {
     let diagram: FlowchartDiagram
     let metrics: MermaidMetrics
     let limits: MermaidLimits
+    let options: FlowLayoutOptions
     var graph = FlowGraph()
     var refusal: MermaidLayoutRefusal?
     /// The lines of each node's label, and the width of the widest.
@@ -32,10 +33,16 @@ struct FlowLayoutRun {
     /// How far a label sticks out before the first cell of the order axis: the chart grows by that much on that side.
     var overhang: Int32 = 0
 
-    init(_ diagram: FlowchartDiagram, metrics: MermaidMetrics, limits: MermaidLimits) {
+    init(
+        _ diagram: FlowchartDiagram,
+        metrics: MermaidMetrics,
+        limits: MermaidLimits,
+        options: FlowLayoutOptions = .default
+    ) {
         self.diagram = diagram
         self.metrics = metrics
         self.limits = limits
+        self.options = options
         measure()
         breakCycles()
         guard refusal == nil else { return }

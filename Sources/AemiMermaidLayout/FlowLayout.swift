@@ -16,6 +16,7 @@ public enum FlowLayout {
         metrics: MermaidMetrics = MermaidMetrics(),
         maxWidth: Int? = nil,
         limits: MermaidLimits = .terminal,
+        options: FlowLayoutOptions = .default,
         into scene: inout DiagramScene
     ) -> MermaidLayoutOutcome {
         guard !diagram.nodes.isEmpty else { return .source(.empty) }
@@ -32,7 +33,7 @@ public enum FlowLayout {
             chart.direction = direction
             var tuned = metrics
             tuned.maxLabelColumns = labelColumns
-            let run = FlowLayoutRun(chart, metrics: tuned, limits: limits)
+            let run = FlowLayoutRun(chart, metrics: tuned, limits: limits, options: options)
             if let refusal = run.refusal { return .source(refusal) }
             run.emit(into: &scene)
             guard let maxWidth, Int(scene.width) > maxWidth else {
