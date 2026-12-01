@@ -79,6 +79,24 @@ extension FlowLayoutRun {
         }
     }
 
+    @discardableResult
+    private mutating func swapAdjacent(rank: Int, at index: Int, measureDelta: Bool = true) -> Int {
+        let left = graph.layers[rank][index]
+        let right = graph.layers[rank][index + 1]
+        let delta: Int
+        if measureDelta {
+            let before = crossingPairs(left, right, graph.upper) + crossingPairs(left, right, graph.lower)
+            let after = crossingPairs(right, left, graph.upper) + crossingPairs(right, left, graph.lower)
+            delta = after - before
+        } else {
+            delta = 0
+        }
+        graph.layers[rank].swapAt(index, index + 1)
+        graph.position[Int(left)] = Int32(index + 1)
+        graph.position[Int(right)] = Int32(index)
+        return delta
+    }
+
     /// Windowed 1-node sifting (Matuszewski–Schönfeld–Molitor, GD 1999): for each node (ordered by descending degree),
     /// sweeps it across a bounded local window (`±window` slots) via adjacent swaps tracking exact incremental crossing
     /// delta, and places it at the minimum-crossing slot. Strictly O(V + E) linear growth while escaping local minima
@@ -105,25 +123,13 @@ extension FlowLayoutRun {
                     let hi = Swift.min(count - 1, idx + window)
                     var delta = 0
                     while idx > lo {
-                        let left = graph.layers[rank][idx - 1]
-                        let before = crossingPairs(left, node, graph.upper) + crossingPairs(left, node, graph.lower)
-                        let after = crossingPairs(node, left, graph.upper) + crossingPairs(node, left, graph.lower)
-                        delta += (after - before)
-                        graph.layers[rank].swapAt(idx - 1, idx)
-                        graph.position[Int(node)] = Int32(idx - 1)
-                        graph.position[Int(left)] = Int32(idx)
+                        delta += swapAdjacent(rank: rank, at: idx - 1)
                         idx -= 1
                     }
                     var bestDelta = delta
                     var bestPos = lo
                     while idx < hi {
-                        let right = graph.layers[rank][idx + 1]
-                        let before = crossingPairs(node, right, graph.upper) + crossingPairs(node, right, graph.lower)
-                        let after = crossingPairs(right, node, graph.upper) + crossingPairs(right, node, graph.lower)
-                        delta += (after - before)
-                        graph.layers[rank].swapAt(idx, idx + 1)
-                        graph.position[Int(node)] = Int32(idx + 1)
-                        graph.position[Int(right)] = Int32(idx)
+                        delta += swapAdjacent(rank: rank, at: idx)
                         idx += 1
                         if delta < bestDelta {
                             bestDelta = delta
@@ -131,10 +137,7 @@ extension FlowLayoutRun {
                         }
                     }
                     while idx > bestPos {
-                        let left = graph.layers[rank][idx - 1]
-                        graph.layers[rank].swapAt(idx - 1, idx)
-                        graph.position[Int(node)] = Int32(idx - 1)
-                        graph.position[Int(left)] = Int32(idx)
+                        swapAdjacent(rank: rank, at: idx - 1, measureDelta: false)
                         idx -= 1
                     }
                     if bestDelta < 0 { improved = true }

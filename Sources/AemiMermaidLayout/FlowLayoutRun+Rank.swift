@@ -75,6 +75,12 @@ extension FlowLayoutRun {
             if b > maxBucket { maxBucket = b }
         }
 
+        func pushBucket(_ node: Int) {
+            let b = outDeg[node] - inDeg[node] + offset
+            buckets[b].append(node)
+            if b > maxBucket { maxBucket = b }
+        }
+
         func removeNode(_ u: Int) {
             alive[u] = false
             remaining -= 1
@@ -83,9 +89,7 @@ extension FlowLayoutRun {
                 if inDeg[v] == 0, outDeg[v] > 0 {
                     sources.append(v)
                 } else if outDeg[v] > 0 {
-                    let b = outDeg[v] - inDeg[v] + offset
-                    buckets[b].append(v)
-                    if b > maxBucket { maxBucket = b }
+                    pushBucket(v)
                 }
             }
             for p in inAdj[u] where alive[p] {
@@ -93,9 +97,7 @@ extension FlowLayoutRun {
                 if outDeg[p] == 0 {
                     sinks.append(p)
                 } else if inDeg[p] > 0 {
-                    let b = outDeg[p] - inDeg[p] + offset
-                    buckets[b].append(p)
-                    if b > maxBucket { maxBucket = b }
+                    pushBucket(p)
                 }
             }
         }
@@ -275,12 +277,14 @@ extension FlowLayoutRun {
                 edgeMap[key] = (len, 1)
             }
         }
-        let dagEdges: [DagEdge] = edgeMap.keys.sorted()
-            .map { key in
-                let u = Int(key >> 32)
-                let v = Int(key & 0xFFFF_FFFF)
-                let val = edgeMap[key]!
-                return DagEdge(u: u, v: v, minLen: val.minLen, weight: val.weight)
+        let dagEdges: [DagEdge] = edgeMap.sorted { $0.key < $1.key }
+            .map { entry in
+                DagEdge(
+                    u: Int(entry.key >> 32),
+                    v: Int(entry.key & 0xFFFF_FFFF),
+                    minLen: entry.value.minLen,
+                    weight: entry.value.weight
+                )
             }
         guard !dagEdges.isEmpty else { return }
 

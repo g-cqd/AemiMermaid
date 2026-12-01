@@ -32,28 +32,17 @@ extension FlowLayoutRun {
         Int32(left >= Int32(graph.realCount) || right >= Int32(graph.realCount) ? 1 : metrics.nodeGap)
     }
 
-    /// Puts the nodes of one rank where they are nearest their neighbours' centres without touching: the fit of `pool` to the wanted positions, less the room each
-    /// node's predecessors need.
-    private mutating func fit(_ rank: Int, towards neighbours: [[Int32]]) {
-        let layer = graph.layers[rank]
+    /// Snaps desired left-edge coordinates of `layer` to non-overlapping integer cells via isotonic PAV.
+    private mutating func snapLayer(_ layer: [Int32], desiredLefts: [Double]) {
         guard !layer.isEmpty else { return }
         var offset: [Int32] = [0]
         for index in 1 ..< layer.count {
             offset.append(offset[index - 1] + graph.sizeB[Int(layer[index - 1])] + gap(layer[index - 1], layer[index]))
         }
         var wanted: [Double] = []
-        for (index, node) in layer.enumerated() {
-            let near = neighbours[Int(node)]
-            let size = Double((graph.sizeB[Int(node)] - 1) / 2)
-            let desired: Double
-            if near.isEmpty {
-                desired = Double(graph.posB[Int(node)])
-            } else {
-                var sum = 0.0
-                for other in near { sum += Double(graph.center(other)) }
-                desired = sum / Double(near.count) - size
-            }
-            wanted.append(desired - Double(offset[index]))
+        wanted.reserveCapacity(layer.count)
+        for index in 0 ..< layer.count {
+            wanted.append(desiredLefts[index] - Double(offset[index]))
         }
         let fitted = Self.pool(wanted)
         var previousEnd = Int32.min
@@ -63,6 +52,20 @@ extension FlowLayoutRun {
             graph.posB[Int(node)] = place
             previousEnd = place + graph.sizeB[Int(node)]
         }
+    }
+
+    /// Puts the nodes of one rank where they are nearest their neighbours' centres without touching.
+    private mutating func fit(_ rank: Int, towards neighbours: [[Int32]]) {
+        let layer = graph.layers[rank]
+        let desired = layer.map { node -> Double in
+            let near = neighbours[Int(node)]
+            let size = Double((graph.sizeB[Int(node)] - 1) / 2)
+            guard !near.isEmpty else { return Double(graph.posB[Int(node)]) }
+            var sum = 0.0
+            for other in near { sum += Double(graph.center(other)) }
+            return sum / Double(near.count) - size
+        }
+        snapLayer(layer, desiredLefts: desired)
     }
 
     /// Phase 5: horizontal coordinate assignment via Brandes–Köpf (default) or Isotonic PAV.
@@ -185,25 +188,11 @@ extension FlowLayoutRun {
         }
 
         // Step 4: Snap centers to integer cells and enforce strict non-overlapping layer separation via PAV.
-        for layer in graph.layers where !layer.isEmpty {
-            var offset: [Int32] = [0]
-            for idx in 1 ..< layer.count {
-                offset.append(offset[idx - 1] + graph.sizeB[Int(layer[idx - 1])] + gap(layer[idx - 1], layer[idx]))
+        for layer in graph.layers {
+            let desired = layer.map { node in
+                balancedCenter[Int(node)] - Double((graph.sizeB[Int(node)] - 1) / 2)
             }
-            var wanted: [Double] = []
-            wanted.reserveCapacity(layer.count)
-            for (idx, node) in layer.enumerated() {
-                let half = Double((graph.sizeB[Int(node)] - 1) / 2)
-                wanted.append((balancedCenter[Int(node)] - half) - Double(offset[idx]))
-            }
-            let fitted = Self.pool(wanted)
-            var previousEnd = Int32.min
-            for (idx, node) in layer.enumerated() {
-                var place = Int32(fitted[idx].rounded()) + offset[idx]
-                if idx > 0 { place = Swift.max(place, previousEnd + gap(layer[idx - 1], node)) }
-                graph.posB[Int(node)] = place
-                previousEnd = place + graph.sizeB[Int(node)]
-            }
+            snapLayer(layer, desiredLefts: desired)
         }
     }
 
