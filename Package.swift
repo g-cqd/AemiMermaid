@@ -13,12 +13,12 @@ let strictSettings: [SwiftSetting] = [
 
 let aemiDependency: Package.Dependency = .package(
     url: "https://github.com/g-cqd/Aemi.git",
-    revision: "59d3fe182e2cb5405a5fa95ede17e26d0a62cc0e"
+    revision: "4cf18708475282dedb4cb8e14edae864b4212e2e"
 )
 
 let hmmmlDependency: Package.Dependency = .package(
     url: "https://github.com/g-cqd/AemiHMMML.git",
-    revision: "ee6d767e7d5cd792c9da36ae64c5e9654f221efd"
+    revision: "19c62ef8bc508909c76d3550cdf8a371239618ba"
 )
 
 let package = Package(
